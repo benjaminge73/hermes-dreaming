@@ -95,12 +95,23 @@ author's household (ru/en) the only change was one fewer mention for two entries
 **Tokenizer** — Unicode words (`[^\W\d_][\w\-]*`) over NFC-normalized text with
 ё→е, Latin ≥4 chars, others ≥5, minus built-in RU/EN stopwords, `agent_names`
 and `extra_stopwords`. Short words (`Илья`, `сын`, `дом`) do drop out — raise
-`token_min_len` if that matters more than the noise it brings back. Reply quotes
-and voice transcripts are unwrapped before bracket blocks are cut, **but a quote
-counts only when the person added words of their own** (a bare "ок" under a
-quoted cron report used to corroborate everything the report mentioned), and a
-quoted machine report never counts. Image descriptions stay metadata. **URLs are
-removed whole** before tokenizing (a link is a locator, not speech; tracking
+`token_min_len` if that matters more than the noise it brings back.
+
+**Only the person's own words count (3.9.1).** Before the tokenizer, `load_messages`
+cuts out what the person did not write: a reply quote (`[Replying to: …]`, even when
+the person's own words follow it), a forwarded transfer up to its end marker, quoted
+lines (`>`, `&gt;`), a `<memory-context>` recall, a `[System note: …]` head, attached
+or context blocks, a pasted tool or background-task output, and image, file or app
+notes. The rest is kept. A message that is machinery as a whole (a cron, system,
+delegation or webhook envelope, a bot's or another identity's block) is set aside
+entirely. A voice transcription stays: it is the person's own speech. Because the
+reply quote is gone, a bare "ок" under a quoted cron report corroborates nothing the
+report mentioned. **The limit:** a text copied with no mark of its own (no quote, no
+forward, no reply) reads as speech and cannot be told from one typed by the person.
+**Two more limits (3.9.1):** a text file attached to a message is written *before* its caption, with no end mark, so
+the file's text and the caption are both lost, and the row is refused whole; a message glued after a skill loaded by
+default (`[IMPORTANT: …]`) is refused whole too, since that head marks the row as machinery.
+**URLs are removed whole** before tokenizing (a link is a locator, not speech; tracking
 params used to be "distinctive" tokens). Harness inserts are not human speech
 and are skipped: the compaction banner, the skill injection, the preserved todo
 snapshot and both turn-failure notices — matched anywhere in the text, because
@@ -113,9 +124,11 @@ a copy of the row it folds, and both copies are visible, so one compaction used
 to add +0.04 to a fact's score.
 
 **Trusted sources** (fail-closed): machine-paced sessions never corroborate —
-`cron`, `subagent` and `tool` are always untrusted, whatever `untrusted_sources`
+`cron`, `subagent`, `tool` and `oneshot` are always untrusted, whatever `untrusted_sources`
 lists (a subagent brief reads exactly like a person talking, and the core groups
-them the same way); the list adds sources such as `cli`;
+them the same way). `oneshot` is the `hermes -z` call that scripts make; it joined the
+fixed list in 3.9.1, so a `hermes -z` typed by hand no longer counts either. The list
+adds sources such as `cli`;
 `exclude_patterns` drops machine text that has no source of its own (bridge
 briefs, forwarded digests) by regex on the content; group chats only from
 `trusted_chat_ids`;

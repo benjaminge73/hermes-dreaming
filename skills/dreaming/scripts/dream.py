@@ -60,7 +60,8 @@ HOME = os.environ.get("HERMES_HOME") or os.path.expanduser("~/.hermes")
 # Configuration
 # ---------------------------------------------------------------------------
 
-ALWAYS_UNTRUSTED_SOURCES = ("cron", "subagent", "tool")
+# `oneshot` (`hermes -z`, called by scripts): its prompts are machine-paced too (3.9.1, D6).
+ALWAYS_UNTRUSTED_SOURCES = ("cron", "subagent", "tool", "oneshot")
 
 DEFAULT_CONFIG = {
     # IANA timezone for the diary date and for bucketing messages into "days".
@@ -82,7 +83,7 @@ DEFAULT_CONFIG = {
     # cron, subagent and tool runs that way (MACHINE_PACED_SOURCES), and a
     # subagent brief looks exactly like a person talking — same wording, same
     # role=user rows (external review, 2026-10-07).
-    "untrusted_sources": ["cron", "subagent", "tool"],  # always included, see configure()
+    "untrusted_sources": ["cron", "subagent", "tool", "oneshot"],  # always included, see configure()
     # Regexes; a message whose text matches any of them never corroborates.
     # For machine text that carries no source of its own — bridge briefs
     # ("via to-mia"), bot digests, forwarded reports — which land in whatever
@@ -1235,6 +1236,26 @@ _LANG = _load_lang()
     _LANG.OTHER_TEMPORAL_STOP, _LANG.OTHER_POLARITY_STOP, _LANG.TEMPORAL_STOP, _LANG.POLARITY_STOP)
 
 
+def _load_words(path=None):
+    """dream_words.py next to this file: the words a message holds that are the person's own (`own_words`). A missing
+    copy returns None, and the caller then refuses every message: without the module a quoted or forwarded text
+    would count as speech, so the pass corroborates nothing and says so on stderr."""
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "dream_words.py")
+    try:
+        spec = importlib.util.spec_from_file_location("_dream_words", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except FileNotFoundError:
+        print(f"[dream] warn: {path} not loaded — no message corroborates", file=sys.stderr)
+        return None
+    return mod
+
+
+_WORDS = _load_words()
+# Without the module every message is refused: nothing corroborates, rather than quoted text counting as speech.
+_person_words = _WORDS.own_words if _WORDS is not None else (lambda *args, **kwargs: None)
+
+
 def _conn(path):
     """A read-only connection. The path goes in as a file URI: spliced in raw, a '#' cut it short together with
     `?mode=ro` — SQLite opened, and created, a file of the shorter name for writing — and a '%' read as an escape
@@ -1772,6 +1793,11 @@ def load_messages(db, days):
                   "the rest trusted only if trust_sessions_without_chat", file=sys.stderr)
             cols += ["null", "null", "null", "null", "null", "null"]
             join = ""
+        # The person's own words (dream_words.py) need the row's kind, its platform id and its compaction flag. An
+        # older schema may lack them: they read as NULL (no kind, not a gateway message, not compacted).
+        cols += ["m.display_kind" if "display_kind" in msg_cols else "null",
+                 "m.platform_message_id" if "platform_message_id" in msg_cols else "null",
+                 "m._compressed_summary" if "_compressed_summary" in msg_cols else "null"]
         # In row order: which compaction copy is kept, and everything downstream, must not follow the query plan.
         sql = (f"select {', '.join(cols)} from messages m{join} "
                f"where {' and '.join(where)} order by m.id")
@@ -1791,6 +1817,7 @@ def load_messages(db, days):
     for row in rows:
         mid, role, content, ts, observed, sid = row[:6]
         source, chat_type, chat_id, thread_id, user_id, session_row = row[6:12]
+        display_kind, platform_message_id, compressed = row[12:15]
         if not sess_cols and str(sid or "").startswith("cron_"):
             source = "cron"
         if not content or not (role == "user" or observed == 1):
@@ -1815,13 +1842,20 @@ def load_messages(db, days):
         if key in seen_rows:
             continue
         seen_rows.add(key)
+        # Only the person's own words corroborate (3.9.1): a quote, a forward, a memory block or a notice is not speech.
+        # The filters above and the dedupe key read the raw text; what is kept, and tokenized, is the reduced one.
+        words = _person_words(content, user_id=user_id, session_known=session_row is not None,
+                              platform_message_id=platform_message_id, display_kind=display_kind,
+                              chat_type=chat_type, compressed=compressed == 1, source=source)
+        if words is None:
+            continue
         # Where the message came from stays with it (3.3.0): a cloud judge sends nothing of unknown origin.
-        out.append({"id": mid, "content": content, "ts": ts, "day": _day_of(ts),
-                    "tokens": sig_tokens(content), "store": store if store in promote else None,
+        out.append({"id": mid, "content": words, "ts": ts, "day": _day_of(ts),
+                    "tokens": sig_tokens(words), "store": store if store in promote else None,
                     "own_only": own_only, "chat_type": chat_type, "user_id": user_id,
                     "source": source, "chat_id": chat_id, "thread_id": thread_id, "session_id": sid,
                     "session_found": session_row is not None, "locally_trusted": trusted,
-                    "key": _message_key(sid, ts, content)})
+                    "key": _message_key(sid, ts, words)})
     return out
 
 

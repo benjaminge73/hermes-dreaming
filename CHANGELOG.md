@@ -3,6 +3,31 @@
 All notable changes to hermes-dreaming. Dates are the release day; the version
 is the one in `plugin.json`.
 
+## 3.9.1 — 2026-11-29
+
+### Fixed
+- **A quoted, forwarded, injected or pasted text no longer corroborates a fact.** Corroboration read the whole text of
+  every message a person sent, so a reply quote, a forwarded message, a notice injected by the gateway, a memory-context
+  block or a pasted tool output counted as if the person had written it. Now `dream_words.py` reduces each message to
+  the person's own words before anything else reads it, and `load_messages` gives the reduced text to every reader
+  (night, `--explain`, confirmations, judge, themes, extraction precheck). Quoted, forwarded and injected parts are
+  removed, the rest is kept, and a message left with none of the person's words counts for nothing. A voice note's
+  transcript is kept, since it is the person's speech. The filters (harness envelopes, `exclude_patterns`, duplicates)
+  still read the raw text, so a quoted pattern still excludes its message.
+- **A reply quote no longer counts, even followed by the person's own words.** `[Replying to: "…"]` used to count
+  together with what the person added after it. It is removed now, and the `[re: …]` hint that the extraction added
+  for a reply goes with it.
+- **Limit.** A text copied with no mark (no quote, no forward, no prefix) stays indistinguishable from the person's own
+  words. In a group chat of trusted people, the other humans still corroborate, as documented.
+- **Two more limits.** A text file attached to a message is written before its caption, with no end mark: the file's
+  text and the caption are both dropped, and the row counts for nothing. A message glued after a skill loaded by default
+  (`[IMPORTANT: …]`) is refused whole, since that head marks the row as machinery.
+
+### Changed
+- **`oneshot` is always excluded.** The source of `hermes -z`, the one-shot call that scripts make, joins `cron`,
+  `subagent` and `tool` as a source whose messages are never the person's words. Trade-off: a `hermes -z` typed by hand
+  no longer counts. No setting is added.
+
 ## 3.9.0 — 2026-11-22
 
 ### Added
