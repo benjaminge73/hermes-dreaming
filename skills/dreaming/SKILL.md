@@ -1,7 +1,7 @@
 ---
 name: dreaming
 description: "Memory dreaming: nightly consolidation, questions, rejects, and the human's answers to its questions."
-version: 3.9.0
+version: 3.9.1
 author: "Anton Vaskov (itpartypattaya), https://t.me/passone"
 license: MIT
 compatibility: Hermes Agent >= 0.21 (checked against 0.23.0)
@@ -235,7 +235,8 @@ in each of them (`references/scoring.md`, "Every language").
 7d. **`confirm` — people said it again.** holographic ≥ 0.15.0 records who stands behind a fact and
    counts confirmations. Each item is a fact of the main store that people in trusted chats said
    again on at least two different days, by messages that hold most of its words (60 % of its stems)
-   and neither negate it nor give it a new number (naming the topic is not saying it again; negation
+   in the person's own words — a quoted reply, a forwarded message, a gateway notice or a pasted tool output
+   does not count, only what the person wrote (a text copied with no mark stays indistinguishable) — and neither negate it nor give it a new number (naming the topic is not saying it again; negation
    is read as the conflict check reads it, by the same word form — best effort). Rare by design: on a live family store of
    58 facts the looser "mentions the topic" rule offered 26, this one none. For each, call
    `fact_feedback` with `action="confirmed"` and that `fact_id` —
@@ -344,7 +345,7 @@ in each of them (`references/scoring.md`, "Every language").
   from the store is a separate action, only on an explicit request.
 - **Emerging themes that read like your own logs** (job names, model ids, config keys) mean a
   trusted chat has threads where the agent talks to itself: list them in `excluded_threads` (or the
-  source in `untrusted_sources`; `cron`, `subagent` and `tool` are always excluded) instead of
+  source in `untrusted_sources`; `cron`, `subagent`, `tool` and `oneshot` are always excluded) instead of
   raising the gates.
 - **The memory tool cannot touch the fact store.** Without `fact_history`, `dream-reject.py` is the
   only way to silence a fact. It writes the reject list `cache/dream-rejected.json` (text fingerprint; a

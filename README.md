@@ -40,7 +40,11 @@ and the forget sweep beside it](docs/overview.png)
 
 - **Corroboration from real conversations.** A fact counts only if humans mention it on distinct
   days. Cron prompts, compaction banners, URLs, untrusted chats and the agent's own threads never
-  corroborate anything. Works in the languages the holographic store reads: Chinese, Japanese,
+  corroborate anything. Only the person's own words count: a quoted reply, a forwarded message, a
+  gateway notice, a recalled memory or a pasted tool output is set aside or cut out before the
+  message is read, so it cannot confirm a fact, while a voice transcription stays, since it is the
+  person's own speech. A text copied with no mark of its own still reads as speech; no rule catches that.
+  Works in the languages the holographic store reads: Chinese, Japanese,
   Korean and Thai are compared by character n-grams, Latin languages by stems without diacritics.
 - **Scoring** with the OpenClaw weights (relevance, frequency, diversity, recency, consolidation,
   richness) plus a corroboration gate.
@@ -559,7 +563,7 @@ past it and say so. Precedence: CLI flag > `DREAM_*` env > config > default.
 | `timezone` | IANA zone for the diary date and day-bucketing of mentions. Not set → Hermes' own `timezone`, then UTC. On Windows Python has no zone database of its own: without the `tzdata` package (`pip install tzdata` into the interpreter that runs the jobs) every zone falls back to UTC, with a warning in the job's log |
 | `trusted_chat_ids` | group chats whose messages corroborate memory (**fail-closed**: empty = none) |
 | `excluded_threads` | threads of a trusted chat that must not corroborate — `{"<chat_id>": ["<thread_id>", …]}` |
-| `untrusted_sources` | session sources that are machine prompts — `cron`, `subagent` and `tool` are always excluded; add `cli` when scripts drive the agent |
+| `untrusted_sources` | session sources that are machine prompts — `cron`, `subagent`, `tool` and `oneshot` (`hermes -z`, the one-shot call that scripts make) are always excluded; add `cli` when scripts drive the agent |
 | `exclude_patterns` | regexes; a message whose text matches never corroborates (bridge briefs, forwarded digests — machine text with no source of its own) |
 | `trust_private_chats`, `trust_sessions_without_chat` | whether a DM, and a session with no chat metadata, count as human speech (both default `true`) |
 | `agent_names`, `extra_stopwords` | noise words for the tokenizer |
