@@ -19,6 +19,9 @@ is the one in `plugin.json`.
   for a reply goes with it.
 - **Limit.** A text copied with no mark (no quote, no forward, no prefix) stays indistinguishable from the person's own
   words. In a group chat of trusted people, the other humans still corroborate, as documented.
+- **Two more limits.** A text file attached to a message is written before its caption, with no end mark: the file's
+  text and the caption are both dropped, and the row counts for nothing. A message glued after a skill loaded by default
+  (`[IMPORTANT: …]`) is refused whole, since that head marks the row as machinery.
 
 ### Changed
 - **`oneshot` is always excluded.** The source of `hermes -z`, the one-shot call that scripts make, joins `cron`,

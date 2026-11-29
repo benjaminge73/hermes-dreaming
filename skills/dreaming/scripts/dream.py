@@ -1846,7 +1846,7 @@ def load_messages(db, days):
         # The filters above and the dedupe key read the raw text; what is kept, and tokenized, is the reduced one.
         words = _person_words(content, user_id=user_id, session_known=session_row is not None,
                               platform_message_id=platform_message_id, display_kind=display_kind,
-                              chat_type=chat_type, compressed=compressed == 1)
+                              chat_type=chat_type, compressed=compressed == 1, source=source)
         if words is None:
             continue
         # Where the message came from stays with it (3.3.0): a cloud judge sends nothing of unknown origin.

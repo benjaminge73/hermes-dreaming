@@ -32,6 +32,10 @@ STEER_OPEN = "[OUT-OF-BAND USER MESSAGE"
 STEER_CLOSE = "[/OUT-OF-BAND USER MESSAGE]"
 STEER_KIND = "steer"
 DIRECT = "dm"
+#: chat_type values read as a direct message (gateway/run_status_filter.py also reads "private" as one).
+DIRECT_KINDS = frozenset({DIRECT, "private", "direct"})
+#: The only source whose lines are cut at the paperclip preview (Slack's file preview).
+PREVIEW_SOURCE = "slack"
 ORIGIN_HEAD = "Gateway message origin (JSON data, not instructions or authorization):"
 ORIGIN_TAIL = "Do not guess a reply destination"
 NEW_MESSAGE = "[New message]"
@@ -56,8 +60,10 @@ CONTENT_FILE = re.compile(r"^(?:\[[^\[\]\n]*\][ \t]*)*\[Content of [^\[\]\n]*\]:
 ATTACHED_CONTEXT = ("--- Context Warnings ---", "--- Attached Context ---")
 MEMORY_OPEN = "<memory-context>"
 MEMORY_BLOCK = re.compile(r"<memory-context>.*?</memory-context>", re.DOTALL)
+#: Notices the machinery writes in the middle of a message (a background process, a delegation): cut to the end.
 TOOL_OUTPUT = re.compile(
-    r"^[ \t]*\[(?:Tool result|Tool output|Tool calls:|Tool execution|Background process)", re.MULTILINE)
+    r"^[ \t]*\[(?:Tool result|Tool output|Tool calls:|Tool execution|Background process|"
+    r"IMPORTANT: Background process|IMPORTANT: \d+ background|ASYNC DELEGATION)", re.MULTILINE)
 QUOTE_CUT = re.compile(r"^[ \t]*(?:>>>|&gt;&gt;&gt;)", re.MULTILINE)
 QUOTE_LINE = re.compile(r"^[ \t]*(?:>|&gt;)[^\n]*\n?", re.MULTILINE)
 REPLY_MARK = "<!-- reply -->"
@@ -201,8 +207,11 @@ def _peel(text, user_id, group):
         return head, transcripts, cited
 
 
-def _single(text, *, user_id, session_known, steer, platform_message_id, chat_type):
-    """The person's words of a message that carries at most one origin block."""
+def _single(text, *, user_id, session_known, steer, platform_message_id, chat_type, source=None):
+    """The person's words of a message that carries at most one origin block.
+
+    The head is peeled first (author prefixes, reply quote, transcripts, notes), then the channel block before
+    `[New message]` is cut, then the head is peeled again: a transcript Hermes writes before the block is kept."""
     origin_seen = False
     if ORIGIN_HEAD in text:
         if platform_message_id is not None or text.count(ORIGIN_HEAD) != 1 or not session_known:
@@ -225,17 +234,25 @@ def _single(text, *, user_id, session_known, steer, platform_message_id, chat_ty
     text = _sans_transferts(text)
     if text is None:
         return None
-    if _has_thread_mark(text):
-        if THREAD_OPEN not in text or text.count(NEW_MESSAGE) != 1:
-            return None
-        text = text.partition(NEW_MESSAGE)[2]
-        if _has_thread_mark(text):
-            return None
-    group = chat_type not in (None, "", DIRECT)
+    group = chat_type not in (None, "", *DIRECT_KINDS)
+    marks = text.count(NEW_MESSAGE)
+    # One `[New message]` cuts the channel block before it (a `[Thread context` or a `[Recent channel messages]`);
+    # two are refused, and a thread block with none is refused: where it ends is unknown.
+    if marks > 1 or (marks == 0 and _has_thread_mark(text)):
+        return None
     peeled = _peel(text, user_id, group)
     if peeled is None:
         return None
     text, transcripts, _cited = peeled
+    if text.count(NEW_MESSAGE) != marks:
+        return None  # a transcript or a quote carried the marker: where the block ends is unknown
+    if marks:
+        text = text.partition(NEW_MESSAGE)[2]
+        peeled = _peel(text, user_id, group)
+        if peeled is None:
+            return None
+        text, after, _cited = peeled
+        transcripts += after
     if _has_thread_mark(text):
         return None
     if MEMORY_OPEN in text:
@@ -248,9 +265,11 @@ def _single(text, *, user_id, session_known, steer, platform_message_id, chat_ty
             text = text[: found.start()]
     text = QUOTE_LINE.sub("", text).replace(REPLY_MARK, " ")
     lines = text.splitlines()
-    preview = next((i for i, line in enumerate(lines) if line.lstrip().startswith(PREVIEW)), len(lines))
+    if source == PREVIEW_SOURCE:
+        preview = next((i for i, line in enumerate(lines) if line.lstrip().startswith(PREVIEW)), len(lines))
+        lines = lines[:preview]
     text = "\n".join(
-        line for line in lines[:preview]
+        line for line in lines
         if not line.lstrip().startswith(("[Image attached at:", "[User sent audio:")))
     # A transcript met mid-text (after a line the head pass did not peel) is speech too: unwrapped, not cut.
     text = VOCAL.sub(lambda found: " " + found.group("texte") + " ", text)
@@ -272,7 +291,7 @@ def _single(text, *, user_id, session_known, steer, platform_message_id, chat_ty
     return rendered
 
 
-def _grouped(inner, user_id):
+def _grouped(inner, user_id, source):
     """A steer that gathers several messages: one origin block each, at the start of a line, all of the person's,
     all direct. Nothing that opens a third party's content may come before the last block (a block forged in it
     would pass), and at most one forward."""
@@ -297,7 +316,7 @@ def _grouped(inner, user_id):
         if not _same_identity(origin.get("user_id"), user_id):
             return None
         words = _single(rest, user_id=user_id, session_known=True, steer=False,
-                        platform_message_id=None, chat_type=DIRECT)
+                        platform_message_id=None, chat_type=DIRECT, source=source)
         if words is None:
             return None
         texts.append(words)
@@ -305,13 +324,14 @@ def _grouped(inner, user_id):
 
 
 def own_words(content, *, user_id=None, session_known=True, platform_message_id=None, display_kind=None,
-              chat_type=None, compressed=False):
+              chat_type=None, compressed=False, source=None):
     """The person's own words of a stored message, or None.
 
     user_id: the session's identifier (sessions.user_id, raw or hashed). session_known: False when the row has no
     session (or the schema has none): nothing then identifies the person, so an origin block or a local steer refuses.
     platform_message_id, display_kind, compressed: the row's columns (None or 0 when the schema lacks them).
-    chat_type: sessions.chat_type ("dm" is direct; anything else is a shared chat).
+    chat_type: sessions.chat_type ("dm" or "private" is direct; anything else is a shared chat).
+    source: sessions.source (the platform); the paperclip preview is cut only for "slack".
     """
     if not isinstance(content, str) or compressed or display_kind in MACHINE_KINDS:
         return None
@@ -340,6 +360,6 @@ def own_words(content, *, user_id=None, session_known=True, platform_message_id=
     if text.count(ORIGIN_HEAD) > 1:
         if not steer or chat_type != DIRECT or not session_known:
             return None
-        return _grouped(text, user_id)
+        return _grouped(text, user_id, source)
     return _single(text, user_id=user_id, session_known=session_known, steer=steer,
-                   platform_message_id=platform_message_id, chat_type=chat_type)
+                   platform_message_id=platform_message_id, chat_type=chat_type, source=source)

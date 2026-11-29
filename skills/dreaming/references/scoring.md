@@ -108,6 +108,9 @@ entirely. A voice transcription stays: it is the person's own speech. Because th
 reply quote is gone, a bare "ок" under a quoted cron report corroborates nothing the
 report mentioned. **The limit:** a text copied with no mark of its own (no quote, no
 forward, no reply) reads as speech and cannot be told from one typed by the person.
+**Two more limits (3.9.1):** a text file attached to a message is written *before* its caption, with no end mark, so
+the file's text and the caption are both lost, and the row is refused whole; a message glued after a skill loaded by
+default (`[IMPORTANT: …]`) is refused whole too, since that head marks the row as machinery.
 **URLs are removed whole** before tokenizing (a link is a locator, not speech; tracking
 params used to be "distinctive" tokens). Harness inserts are not human speech
 and are skipped: the compaction banner, the skill injection, the preserved todo

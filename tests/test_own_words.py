@@ -168,8 +168,70 @@ class OwnWordsTests(OwnWordsFixture):
         self.assertEqual(self.loaded(), ["je reprends le scooter"])
 
     def test_file_content_is_cut(self):
-        self.say("voici\n[Content of notes.txt]:\nlignes que la personne n'a pas écrites")
-        self.assertEqual(self.loaded(), ["voici"])
+        """The format the gateway writes (slack, discord, telegram...): the file's text first, with no end mark,
+        then the caption. Neither the file nor the caption counts, so the whole row is refused (unchanged in 3.9.1)."""
+        self.say("[Content of notes.txt]:\nlignes que la personne n'a pas écrites\n\nvoici")
+        self.assertEqual(self.loaded(), [])
+
+    # --- the channel block and the voice transcript that Hermes writes before `[New message]` ------
+    def test_voice_transcript_before_thread_context_is_kept(self):
+        """The transcript is the person's speech and comes first; the channel block (others' messages) is cut at
+        `[New message]`. Panne : la coupe emportait la transcription avec le bloc."""
+        self.say('"je reprends le train"\n[User sent audio: /home/u/cache/clip.ogg]\n\n'
+                 "[Recent channel messages]\nAutre: le devis est signé\n\n[New message]\nje valide")
+        self.assertEqual(self.loaded(), ["je reprends le train\n\nje valide"])
+
+    def test_single_new_message_marker_without_thread_context_cuts(self):
+        """A channel block that is not a `[Thread context` (Discord's `[Recent channel messages]`) is cut the same way."""
+        self.say("[Recent channel messages]\nAutre: le devis est signé\n\n[New message]\nje valide")
+        self.assertEqual(self.loaded(), ["je valide"])
+
+    def test_two_new_message_markers_are_refused(self):
+        self.say("[Recent channel messages]\nAutre: a\n\n[New message]\nun\n[New message]\ndeux")
+        self.assertEqual(self.loaded(), [])
+
+    def test_thread_context_without_new_message_marker_is_refused(self):
+        self.say("[Thread context — prior messages in this thread (not yet in conversation history):]\n"
+                 "Autre: a\n[End of thread context]\n\nje valide")
+        self.assertEqual(self.loaded(), [])
+
+    # --- notices the gateway writes in the middle of a message: cut to the end ------------------------
+    def test_background_process_notice_mid_message_is_cut(self):
+        self.say('je valide\n[IMPORTANT: Background process proc_1 matched watch pattern "ok".\n'
+                 "Command: make\nMatched output:\nok")
+        self.assertEqual(self.loaded(), ["je valide"])
+
+    def test_background_batch_notice_mid_message_is_cut(self):
+        self.say("je valide\n[IMPORTANT: 2 background processes completed for this session.\n"
+                 "Treat these results as one completion batch.]")
+        self.assertEqual(self.loaded(), ["je valide"])
+
+    def test_async_delegation_notice_mid_message_is_cut(self):
+        self.say("je valide\n[ASYNC DELEGATION COMPLETE — d-7]\nrésultat de la délégation")
+        self.assertEqual(self.loaded(), ["je valide"])
+
+    # --- Slack's file preview (📎) is cut only in Slack ---------------------------------------------
+    def test_preview_line_is_cut_for_slack(self):
+        self.say("mon avis\n\U0001F4CE Vespa 2019 à vendre\nsuite de l'aperçu", source="slack")
+        self.assertEqual(self.loaded(), ["mon avis"])
+
+    def test_paperclip_line_is_speech_outside_slack(self):
+        """Another platform may write the same character as the person's own text: it is not cut there."""
+        self.say("mon avis\n\U0001F4CE Vespa 2019 à vendre", source="telegram")
+        self.assertEqual(self.loaded(), ["mon avis\n\U0001F4CE Vespa 2019 à vendre"])
+
+    # --- chat_type "private" reads as a direct message ----------------------------------------------
+    def test_private_chat_prefix_of_another_person_is_refused(self):
+        """In a direct chat (chat_type private) an author prefix must be the person's; it is not a group."""
+        self.say("[Autre | Slack user <@U0OTHER2>] salut", chat_type="private", chat_id="D-synthetic")
+        self.assertEqual(self.loaded(), [])
+
+    def test_private_chat_steer_with_two_blocks_is_refused(self):
+        """The several-block steer stays reserved to `dm`."""
+        blocks = (origin_block("premier", chat_type="private"), origin_block("second", chat_type="private"))
+        self.say(steer(*blocks), chat_type="private", chat_id="D-synthetic",
+                 display_kind="steer", platform_message_id=None)
+        self.assertEqual(self.loaded(), [])
 
     # --- steer (OUT-OF-BAND) ----------------------------------------------------------------------
     def test_steer_with_the_right_identifier_is_kept(self):
